@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="faviconGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#8e2de2" />
+      <stop offset="100%" stop-color="#ff6a88" />
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="url(#faviconGradient)" />
+  <path d="M25 22h14a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H25a2 2 0 0 1-2-2V24a2 2 0 0 1 2-2zm3 6v8l7-4-7-4z" fill="#ffffff" />
+</svg>

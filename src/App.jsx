@@ -3,17 +3,33 @@ import React, { useState, useEffect, useCallback } from 'react';
 import StoryReel from './components/StoryReel';
 import StoryViewer from './components/StoryViewer';
 import { resizeImage } from './utils/imageUtils';
+import appLogo from './assets/logo.svg';
 import './App.css';
 
 const MAX_IMAGE_WIDTH = 1080;
 const MAX_IMAGE_HEIGHT = 1920;
 const STORY_DURATION_MS = 24 * 60 * 60 * 1000;
-const VIEW_DURATION_MS = 5000;
+const VIEW_DURATION_MS = 5000; // Display each story for 5 seconds
 
 function App() {
   const [stories, setStories] = useState([]);
   const [viewingStorySet, setViewingStorySet] = useState(null);
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem("theme") === "dark");
+
+    const updateStories = useCallback((updater) => {
+    setStories(prevStories => {
+      const nextStories = typeof updater === 'function' ? updater(prevStories) : updater;
+      if (nextStories === prevStories) {
+        return prevStories;
+      }
+      try {
+        localStorage.setItem('storiesData', JSON.stringify(nextStories));
+      } catch (storageError) {
+        console.error('Unable to persist stories to localStorage:', storageError);
+      }
+      return nextStories;
+    });
+  }, []);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", darkMode ? "dark" : "light");
@@ -21,17 +37,39 @@ function App() {
   }, [darkMode]);
 
   useEffect(() => {
-    const storedStories = JSON.parse(localStorage.getItem('storiesData')) || [];
-    const now = Date.now();
-    const validStories = storedStories.filter(story => (now - story.timestamp) < STORY_DURATION_MS);
-    setStories(validStories);
-    if (validStories.length < storedStories.length) {
-      localStorage.setItem('storiesData', JSON.stringify(validStories));
+    try {
+      const storedStoriesRaw = localStorage.getItem('storiesData');
+      if (!storedStoriesRaw) {
+        return;
+      }
+
+      const parsedStories = JSON.parse(storedStoriesRaw);
+      if (!Array.isArray(parsedStories)) {
+        console.warn('Unexpected stories data shape. Clearing stored stories.');
+        localStorage.removeItem('storiesData');
+        return;
+      }
+
+      const now = Date.now();
+      const validStories = parsedStories.filter(story => (now - story.timestamp) < STORY_DURATION_MS);
+      setStories(validStories);
+
+      if (validStories.length < parsedStories.length) {
+        localStorage.setItem('storiesData', JSON.stringify(validStories));
+      }
+    } catch (error) {
+      console.error('Failed to read stories from localStorage:', error);
+      localStorage.removeItem('storiesData');
     }
   }, []);
 
-  const handleAddStory = async (file) => {
+  const handleAddStory = useCallback(async (file) => {
     if (!file) return;
+     if (!file.type || !file.type.startsWith('image/')) {
+      alert('Please upload an image file.');
+      return;
+    }
+
     try {
       const base64Image = await resizeImage(file, MAX_IMAGE_WIDTH, MAX_IMAGE_HEIGHT);
       const newStory = {
@@ -40,70 +78,76 @@ function App() {
         timestamp: Date.now(),
         viewed: false,
       };
-      const updatedStories = [newStory, ...stories];
-      setStories(updatedStories);
-      localStorage.setItem('storiesData', JSON.stringify(updatedStories));
+       updateStories(prevStories => [newStory, ...prevStories]);
     } catch (error) {
       console.error("Error processing image:", error);
       alert("Failed to process image. Please try a different one.");
     }
-  };
+  }, [updateStories]);
 
-  const handleViewStories = (clickedStoryId) => {
+  const handleViewStories = useCallback((clickedStoryId) => {
     const startIndex = stories.findIndex(s => s.id === clickedStoryId);
     if (startIndex !== -1) {
-      setViewingStorySet({ stories: [...stories], startIndex });
-      markStoryAsViewedInReel(clickedStoryId);
+      setViewingStorySet({ stories: stories.slice(), startIndex });
     }
-  };
+  }, [stories]);
 
-  const handleCloseViewer = () => {
+  const handleCloseViewer = useCallback(() => {
     setViewingStorySet(null);
-  };
+  }, []);
 
   const handleDeleteStory = useCallback((storyIdToDelete) => {
     const updatedStories = stories.filter(story => story.id !== storyIdToDelete);
     setStories(updatedStories);
     localStorage.setItem('storiesData', JSON.stringify(updatedStories));
 
-    if (viewingStorySet) {
-      const remainingViewerStories = viewingStorySet.stories.filter(s => s.id !== storyIdToDelete);
+    setViewingStorySet(prevSet => {
+      if (!prevSet) return null;
 
+      const remainingViewerStories = prevSet.stories.filter(s => s.id !== storyIdToDelete);
       if (remainingViewerStories.length === 0) {
-        handleCloseViewer();
-      } else {
-        const deletedIndex = viewingStorySet.stories.findIndex(s => s.id === storyIdToDelete);
-        let newStartIndex = viewingStorySet.startIndex;
-        if (deletedIndex < newStartIndex) {
-          newStartIndex = newStartIndex - 1;
-        } else if (deletedIndex === newStartIndex) {
-          newStartIndex = Math.min(newStartIndex, remainingViewerStories.length - 1);
-        }
-
-        setViewingStorySet({
-          stories: remainingViewerStories,
-          startIndex: newStartIndex
-        });
+        
+         return null;
       }
-    }
-  }, [stories, viewingStorySet]);
+    
 
-  const markStoryAsViewedInReel = (storyId) => {
-    setStories(prevStories => {
-      const newStories = prevStories.map(s =>
-        (s.id === storyId && !s.viewed) ? { ...s, viewed: true } : s
-      );
-      if (JSON.stringify(newStories) !== JSON.stringify(prevStories)) {
-        localStorage.setItem('storiesData', JSON.stringify(newStories));
+  const deletedIndex = prevSet.stories.findIndex(s => s.id === storyIdToDelete);
+      let newStartIndex = prevSet.startIndex;
+
+      if (deletedIndex < newStartIndex) {
+        newStartIndex = Math.max(0, newStartIndex - 1);
+      } else if (deletedIndex === newStartIndex) {
+        newStartIndex = Math.min(newStartIndex, remainingViewerStories.length - 1);
       }
-      return newStories;
+    return {
+        stories: remainingViewerStories,
+        startIndex: newStartIndex
+      };
     });
-  };
+  }, [updateStories]);
+
+  const markStoryAsViewedInReel = useCallback((storyId) => {
+    updateStories(prevStories => {
+      let hasChanged = false;
+      const nextStories = prevStories.map(story => {
+        if (story.id === storyId && !story.viewed) {
+          hasChanged = true;
+          return { ...story, viewed: true };
+        }
+        return story;
+      });
+
+      return hasChanged ? nextStories : prevStories;
+    });
+  }, [updateStories]);
 
   return (
     <div className="app">
       <header className="app-header">
-        <h1>Stories</h1>
+        <div className="app-header-left">
+          <img src={appLogo} alt="Stories logo" className="app-logo" />
+          <h1>Stories</h1>
+        </div>
         <button
           className="theme-toggle"
           onClick={() => setDarkMode(prev => !prev)}

@@ -11,38 +11,65 @@ const StoryViewer = ({ storySet, onClose, onDeleteStory, viewDuration, onStoryVi
   const { stories, startIndex } = storySet;
   const [currentIndex, setCurrentIndex] = useState(startIndex);
   const [progress, setProgress] = useState(0);
-
+  
+  const currentStory = stories[currentIndex];
   const navigateStory = useCallback((direction) => {
-    const nextIndex = currentIndex + direction;
-    if (nextIndex >= 0 && nextIndex < stories.length) {
-      setCurrentIndex(nextIndex);
-    } else if (direction === 1) {
-      onClose();
-    }
-  }, [currentIndex, stories.length, onClose]);
+  setCurrentIndex(prevIndex => {
+      const nextIndex = prevIndex + direction;
+      if (nextIndex >= 0 && nextIndex < stories.length) {
+        return nextIndex;
+      }
+      if (direction === 1) {
+        onClose();
+      }
+      return prevIndex;
+    });
+  }, [stories.length, onClose]);
 
   useEffect(() => {
-    onStoryViewed(stories[currentIndex].id);
+    if (!currentStory) {
+      return undefined;
+    }
+
+    onStoryViewed(currentStory.id);
     setProgress(0);
 
-    const startTime = Date.now();
-    const timer = setInterval(() => {
-      const elapsedTime = Date.now() - startTime;
-      const newProgress = (elapsedTime / viewDuration) * 100;
-      if (newProgress >= 100) {
-        clearInterval(timer);
-        navigateStory(1);
-      } else {
-        setProgress(newProgress);
-      }
-    }, 50);
+    let frameId;
+    let completionFrameId;
+    const startTime = performance.now();
 
-    return () => clearInterval(timer);
-  }, [currentIndex, stories, viewDuration, onStoryViewed, navigateStory]);
+    const updateProgress = (now) => {
+      const elapsedTime = now - startTime;
+      const ratioComplete = Math.min(elapsedTime / viewDuration, 1);
+      setProgress(ratioComplete * 100);
+
+      if (ratioComplete >= 1) {
+        completionFrameId = requestAnimationFrame(() => navigateStory(1));
+        return;
+      }
+    
+
+     frameId = requestAnimationFrame(updateProgress);
+    };
+
+    frameId = requestAnimationFrame(updateProgress);
+
+    return () => {
+      if (frameId) {
+        cancelAnimationFrame(frameId);
+      }
+      if (completionFrameId) {
+        cancelAnimationFrame(completionFrameId);
+      }
+    };
+  }, [currentStory, viewDuration, onStoryViewed, navigateStory]);
+
 
   const handleDeleteClick = (e) => {
     e.stopPropagation();
-    onDeleteStory(stories[currentIndex].id);
+    if (currentStory) {
+      onDeleteStory(currentStory.id);
+    }
   };
 
   const handleNavigationClick = (e, direction) => {
@@ -69,8 +96,13 @@ const StoryViewer = ({ storySet, onClose, onDeleteStory, viewDuration, onStoryVi
     }
   });
 
-  const currentStory = stories[currentIndex];
+  
   if (!currentStory) return null;
+  const timeRemainingSeconds = Math.max(
+    Math.ceil((viewDuration * (1 - progress / 100)) / 1000),
+    0
+  );
+
 
   return (
     <div className="story-viewer-overlay" {...swipeHandlers}>
@@ -92,6 +124,7 @@ const StoryViewer = ({ storySet, onClose, onDeleteStory, viewDuration, onStoryVi
             <span className="story-timestamp">
               {new Date(currentStory.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
             </span>
+            <span className="story-time-remaining">{timeRemainingSeconds}s left</span>
           </div>
           <div className="story-controls">
             <button onClick={handleDeleteClick} className="story-control-button" aria-label="Delete story">
